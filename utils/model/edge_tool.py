@@ -157,7 +157,7 @@ class CosineSimilarityLoss(torch.nn.Module):
         loss_value = 0.0
         for data in processed_data_sets:
             cos_sim = F.cosine_similarity(data, avg_data, dim=0)
-            loss_value += 1 / abs(cos_sim)  # The higher the similarity, the lower the loss
+            loss_value += 1 / (abs(cos_sim) + 1e-8)  # epsilon guards against division-by-zero
 
         # Taking the average as the final loss
         loss_value /= len(processed_data_sets)
@@ -179,6 +179,10 @@ def filter_edges(data, global_out_data, percentage, similarity_matrix, w1=0.6, w
     edge_index = data.edge_index
     num_nodes = data.x[0].size(0)
     num_edges = edge_index.size(1)
+
+    # Guard: an empty edge set would index out of bounds below; return unchanged.
+    if num_edges == 0:
+        return edge_index, similarity_matrix
 
     # Determine if similarity_matrix needs to be calculated
     if similarity_matrix is None:
@@ -369,8 +373,13 @@ def initialize_weights_to_zeros(m):
             torch.nn.init.constant_(m.bias, 0)  # Initialise bias to 0
 
 
+ABLATE_MODE = 'full'
+
+
 def model_geo(train_data, threshold_f, threshold_a, th_filter_max, th_filter_min, th_add_max, th_add_min, epoch_num,
-              save_path, gene_map, model_name, conv_channels, gene_list, seed=42):
+              save_path, gene_map, model_name, conv_channels, gene_list, seed=42, ablate='full'):
+    global ABLATE_MODE
+    ABLATE_MODE = ablate
     set_seed(seed)
 
     # 每个模型、每个seed单独一个输出目录，避免结果互相覆盖
@@ -440,6 +449,10 @@ def model_geo(train_data, threshold_f, threshold_a, th_filter_max, th_filter_min
     plt.grid(True)
     plt.legend()
     plt.savefig(os.path.join(save_path, 'loss.png'))
+
+    if ablate == 'noprop':
+        # no propagation: use raw features as the post-update representation
+        global_out_data = [x.to(device) for x in train_data.x]
 
     # ---------------------------------------------------------------------------------------------
     # Modules 2 and 3 to be encapsulated at the back
@@ -530,6 +543,8 @@ def second_part(threshold_f, th_max, th_min, loss_result, global_out_data, data,
        :param epoch_f: The number of epochs for the current training
        :return: Updated dataset and loss
        """
+    if ABLATE_MODE in ('nofilter', 'noopt'):
+        return data, loss_result
     optimizer = optim.Adam(model.parameters(), lr=3e-4, weight_decay=8e-7)
 
     loss_array = []
@@ -629,9 +644,10 @@ def second_part(threshold_f, th_max, th_min, loss_result, global_out_data, data,
             threshold_f += threshold_f_step
 
     # After updating, if the loss becomes smaller, the number of edges is reduced and then updated
-    if len(edge_index_array) > 0:
+    if len(edge_index_array) > 0 and edge_index_array.size(1) > 0:
         edge_index_array = edge_index_array.clone().detach()
-        if edge_index_array.size(1) < data.edge_index.size(1):
+        # never collapse the graph to an empty edge set (would crash the next filter/add)
+        if 0 < edge_index_array.size(1) < data.edge_index.size(1):
             data.edge_index = edge_index_array
             data.edge_index = remove_duplicate_and_self_loops(data.edge_index)
 
@@ -710,6 +726,8 @@ def second_part(threshold_f, th_max, th_min, loss_result, global_out_data, data,
 
 
 def third_part(threshold_a, th_max, th_min, loss_result, data, model, criterion, save_path, epoch_a):
+    if ABLATE_MODE in ('nocomplete', 'noopt'):
+        return data.edge_index, loss_result
     optimizer = optim.Adam(model.parameters(), lr=3e-4, weight_decay=8e-7)
     loss_array = []
     edge_index_array = []
@@ -802,9 +820,10 @@ def third_part(threshold_a, th_max, th_min, loss_result, data, model, criterion,
         else:
             threshold_a -= threshold_a_step
 
-    if len(edge_index_array) > 0:
+    if len(edge_index_array) > 0 and edge_index_array.size(1) > 0:
         edge_index_array = edge_index_array.clone().detach()
-        if edge_index_array.size(1) < data.edge_index.size(1):
+        # never collapse the graph to an empty edge set (would crash the next filter/add)
+        if 0 < edge_index_array.size(1) < data.edge_index.size(1):
             data.edge_index = edge_index_array
             data.edge_index = remove_duplicate_and_self_loops(data.edge_index)
 

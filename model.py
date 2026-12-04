@@ -70,7 +70,7 @@ def class_predict(adj_matrix_path, feature_matrix_path, model_path, num_classes,
 
 
 def edge_pre(data_path, feature_dir, gene_map_path, model_name, conv_channels, th_filter, th_add, th_filter_max,
-             th_filter_min, th_add_max, th_add_min, epoch, gene_list, seed=42):
+             th_filter_min, th_add_max, th_add_min, epoch, gene_list, seed=42, ablate='full'):
     """
     Edge prediction / optimization entry.
 
@@ -139,7 +139,8 @@ def edge_pre(data_path, feature_dir, gene_map_path, model_name, conv_channels, t
         model_name,
         full_conv_channels,
         gene_list,
-        seed=seed
+        seed=seed,
+        ablate=ablate
     )
 
 def main():
@@ -183,6 +184,7 @@ def main():
     edge_parser.add_argument('--gene_list', default="utils/model/gene_list.csv", help="Path to the gene list file")
     edge_parser.add_argument('--seed', type=int, default=42, help="Random seed for a single run")
     edge_parser.add_argument('--seeds', nargs='+', type=int, default=None, help="Multiple random seeds for repeated runs, e.g. --seeds 42 2024 2025")
+    edge_parser.add_argument('--ablate', default='full', choices=['full', 'noprop', 'nofilter', 'nocomplete', 'noopt'], help="Ablation mode")
     args = parser.parse_args()
 
     if args.command == 'train':
@@ -251,7 +253,8 @@ def main():
                 th_add_min=args.th_add_min,
                 epoch=args.epoch,
                 gene_list=args.gene_list,
-                seed=seed
+                seed=seed,
+                ablate=args.ablate
             )
 
 
